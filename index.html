@@ -4,7 +4,6 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BUILDING DATA EXPLORER</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
 <style>
 :root{--bg:#f4f6fa;--panel:#fff;--ink:#172033;--muted:#667085;--line:#e5e9f0;--blue:#2458d3;--green:#16845b;--soft:#eef3ff}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Noto Sans KR",sans-serif}
@@ -30,15 +29,10 @@ button{border:0;border-radius:9px;padding:11px 14px;cursor:pointer;font-weight:7
 <aside class="panel">
 <h2>검색 조건</h2>
 <div class="section">
-<label>데이터 연결 주소 (Cloudflare Worker)</label>
-<input id="workerUrl" type="text" placeholder="https://b.cbicre.workers.dev">
-<p class="hint">배포한 Worker 주소를 입력하세요. 주소는 이 브라우저에만 저장됩니다.</p>
-<label>법정동코드 CSV 업로드</label>
-<input id="codeFile" type="file" accept=".csv,.txt">
-<p class="hint">행정표준코드관리시스템의 법정동코드 CSV를 사용합니다. 법정동코드·법정동명·폐지여부 열이 포함된 파일을 권장합니다.</p>
+<p class="hint" id="regionStatus">전국 법정동 목록을 자동으로 불러오는 중입니다.</p>
 </div>
 <div class="section">
-<label>시·도</label><select id="sido"><option value="">코드 파일을 먼저 불러오세요</option></select>
+<label>시·도</label><select id="sido"><option value="">지역 목록 불러오는 중...</option></select>
 <label>시·군·구</label><select id="sigungu" disabled><option value="">전체</option></select>
 <label>읍·면·동</label><select id="dong" disabled><option value="">전체</option></select>
 <p class="hint" id="areaCount">선택 지역의 법정동 단위로 조회합니다.</p>
@@ -71,21 +65,21 @@ button{border:0;border-radius:9px;padding:11px 14px;cursor:pointer;font-weight:7
 </section></main>
 <script>
 const $=id=>document.getElementById(id);let codeRows=[],results=[];
+const WORKER_URL='https://b.cbicre.workers.dev';
 const today=new Date();$('to').value=today.toISOString().slice(0,10);$('from').value='2000-01-01';
-$('workerUrl').value=localStorage.getItem('bde_worker')||'';
-$('workerUrl').addEventListener('change',()=>localStorage.setItem('bde_worker',$('workerUrl').value.trim()));
-function norm(s){return String(s??'').replace(/^\uFEFF/,'').trim()}
-function parseCodes(text){
- const parsed=Papa.parse(text,{header:true,skipEmptyLines:true});
- const fields=parsed.meta.fields||[];
- const find=(patterns)=>fields.find(f=>patterns.some(p=>f.replace(/\s/g,'').includes(p)));
- const codeF=find(['법정동코드','행정구역코드']), nameF=find(['법정동명','행정구역명']), statusF=find(['폐지여부','폐지']);
- if(!codeF||!nameF)throw new Error('CSV에서 법정동코드와 법정동명 열을 찾지 못했습니다.');
- return parsed.data.map(r=>({code:norm(r[codeF]),name:norm(r[nameF]),status:statusF?norm(r[statusF]):''}))
- .filter(x=>/^\d{10}$/.test(x.code)&&(!x.status||x.status==='존재'||x.status==='0'||x.status==='존재함'))
- .map(x=>({...x,parts:x.name.split(/\s+/)}));
+async function loadRegions(){
+ try{
+  const res=await fetch(WORKER_URL+'/api/regions');
+  const data=await res.json();
+  if(!res.ok)throw new Error(data.error||`지역 목록을 불러오지 못했습니다. (${res.status})`);
+  codeRows=(data.regions||[]).map(x=>({code:String(x.code||''),name:String(x.name||''),parts:String(x.name||'').trim().split(/\s+/)})).filter(x=>/^\d{10}$/.test(x.code)&&x.parts.length>=2);
+  if(!codeRows.length)throw new Error('자동으로 불러온 법정동코드가 없습니다. Worker의 /api/regions 응답을 확인하세요.');
+  populateSido();
+  $('regionStatus').textContent=`전국 법정동 목록 ${codeRows.length.toLocaleString()}개를 자동으로 불러왔습니다.`;
+  $('regionStatus').className='hint';
+  setStatus('지역 목록 연결 완료. 조회 조건을 선택하세요.','ok');
+ }catch(err){$('regionStatus').textContent='지역 목록 자동 연결 실패: '+err.message;$('regionStatus').className='hint';$('regionStatus').style.color='#a12626';setStatus(err.message,'error')}
 }
-$('codeFile').addEventListener('change',async e=>{try{const f=e.target.files[0];if(!f)return;codeRows=parseCodes(await f.text());populateSido();setStatus(`법정동코드 ${codeRows.length.toLocaleString()}개를 불러왔습니다.`,'ok')}catch(err){setStatus(err.message,'error')}});
 function unique(a){return [...new Set(a)].sort((x,y)=>x.localeCompare(y,'ko'))}
 function populateSido(){const names=unique(codeRows.map(x=>x.parts[0]).filter(Boolean));fillSelect($('sido'),names,'시·도 선택');$('sigungu').disabled=true;$('dong').disabled=true;updateAreaCount()}
 function fillSelect(el,vals,placeholder){el.innerHTML='';el.add(new Option(placeholder,''));vals.forEach(v=>el.add(new Option(v,v)))}
@@ -101,8 +95,8 @@ function render(){ $('count').textContent=results.length.toLocaleString();$('xls
  $('tbody').innerHTML=results.slice(0,5000).map((r,i)=>`<tr><td>${i+1}</td><td>${escapeHtml(r.buildingName)}</td><td>${escapeHtml(r.region)}</td><td>${escapeHtml(r.roadAddress)}</td><td>${escapeHtml(r.jibunAddress)}</td><td>${escapeHtml(r.mainUse)}</td><td>${escapeHtml(r.floorUses)}</td><td>${escapeHtml(r.approvalDate)}</td><td>${escapeHtml(r.totalArea)}</td><td>${escapeHtml(r.buildingArea)}</td><td>${escapeHtml(r.floors)}</td><td>${escapeHtml(r.structure)}</td><td>${escapeHtml(r.managementNo)}</td></tr>`).join('')||'<tr><td colspan="13">조건에 맞는 결과가 없습니다.</td></tr>';
 }
 $('searchBtn').onclick=async()=>{
- const worker=$('workerUrl').value.trim();if(!worker){setStatus('Cloudflare Worker 주소를 먼저 입력하세요.','error');return}
- const areas=selectedAreas();if(!areas.length){setStatus('법정동코드 CSV를 불러오고 조회 지역을 선택하세요.','error');return}
+ const worker=WORKER_URL;
+ const areas=selectedAreas();if(!areas.length){setStatus('지역 목록이 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.','error');return}
  if(areas.length>100){setStatus(`선택 지역의 법정동 코드가 ${areas.length}개입니다. 한 번의 검색은 100개 이하로 나누어 진행하세요.`,'error');return}
  const body={areas:areas.map(x=>({sigunguCd:x.code.slice(0,5),bjdongCd:x.code.slice(5,10),region:x.name})),fromDate:$('from').value.replaceAll('-',''),toDate:$('to').value.replaceAll('-',''),minArea:Number($('minArea').value||0),usages:usageSelected(),includeFloors:$('includeFloors').checked,maxPages:Math.min(100,Math.max(1,Number($('maxPages').value||20)))};
  results=[];$('state').textContent='조회 중';$('bar').style.width='5%';$('searchBtn').disabled=true;setStatus(`총 ${areas.length}개 법정동을 순차 조회합니다. API 호출량에 따라 시간이 걸릴 수 있습니다.`);
@@ -118,4 +112,5 @@ const headers=['번호','건물명','지역','도로명주소','지번주소','�
 function exportRows(){return results.map((r,i)=>[i+1,r.buildingName,r.region,r.roadAddress,r.jibunAddress,r.mainUse,r.floorUses,r.approvalDate,r.totalArea,r.buildingArea,r.floors,r.structure,r.managementNo])}
 $('xlsxBtn').onclick=()=>{const wb=XLSX.utils.book_new();const ws=XLSX.utils.aoa_to_sheet([headers,...exportRows()]);ws['!cols']=headers.map((h,i)=>({wch:[7,24,25,36,32,22,32,13,14,14,14,18,28][i]}));XLSX.utils.book_append_sheet(wb,ws,'건축물 전체목록');const meta=XLSX.utils.aoa_to_sheet([['검색 조건','값'],['시·도',$('sido').value||'전국'],['시·군·구',$('sigungu').value||'전체'],['읍·면·동',$('dong').value||'전체'],['준공 시작일',$('from').value],['준공 종료일',$('to').value],['용도',usageSelected().join(', ')||'전체'],['데이터 출처','국토교통부 건축HUB 건축물대장정보 서비스']]);XLSX.utils.book_append_sheet(wb,meta,'검색조건');XLSX.writeFile(wb,`준공건축물_${new Date().toISOString().slice(0,10)}.xlsx`)};
 $('csvBtn').onclick=()=>{const csv=[headers,...exportRows()].map(row=>row.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'}));a.download='준공건축물.csv';a.click();URL.revokeObjectURL(a.href)};
+loadRegions();
 </script></body></html>
