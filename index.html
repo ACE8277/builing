@@ -20,7 +20,7 @@ input,select,button{font:inherit}input[type=text],input[type=date],input[type=nu
 button{border:0;border-radius:9px;padding:11px 14px;cursor:pointer;font-weight:700}.primary{background:var(--blue);color:#fff;width:100%}.secondary{background:var(--soft);color:#2149a7}.download{background:var(--green);color:#fff}.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:14px}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}.stat{background:#f8faff;border:1px solid var(--line);border-radius:10px;padding:12px}.stat small{display:block;color:var(--muted)}.stat strong{font-size:22px}
 .tablewrap{overflow:auto;border:1px solid var(--line);border-radius:10px;max-height:560px}table{border-collapse:collapse;width:100%;min-width:1050px;font-size:12px}th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}th{position:sticky;top:0;background:#f7f9fc;z-index:1}
-.muted{color:var(--muted)}.hint{font-size:12px;color:var(--muted);margin:7px 0}.status{padding:10px 12px;border-radius:9px;background:#f3f6fb;color:#475467;margin:10px 0}.status.error{background:#fff0f0;color:#a12626}.status.ok{background:#eaf8f1;color:#126342}
+.muted{color:var(--muted)}.hint{font-size:12px;color:var(--muted);margin:7px 0}.status{padding:9px 12px;border-radius:9px;background:#f3f6fb;color:#475467;margin:10px 0;min-height:38px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.status.error{background:#fff0f0;color:#a12626}.status.ok{background:#eaf8f1;color:#126342}.status-details{margin:12px 0 16px;border:1px solid var(--line);border-radius:9px;background:#fbfcfe;font-size:12px;color:#475467}.status-details summary{cursor:pointer;padding:10px 12px;font-weight:650;color:#344054}.status-details ul{margin:0;padding:0 16px 12px 32px}.status-details li{padding:3px 0;overflow-wrap:anywhere}
 .progress{height:7px;background:#e8edf5;border-radius:9px;overflow:hidden;margin:8px 0}.progress>i{display:block;height:100%;background:var(--blue);width:0%}
 .hidden{display:none!important}.pill{display:inline-block;padding:3px 8px;border-radius:20px;background:#eef3ff;color:#244bb0;font-size:11px}
 @media(max-width:850px){main{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr 1fr}.panel{padding:15px}}@media(max-width:480px){.row{grid-template-columns:1fr}.stats{gap:6px}.stat strong{font-size:18px}}
@@ -65,8 +65,9 @@ button{border:0;border-radius:9px;padding:11px 14px;cursor:pointer;font-weight:7
 <section class="panel">
 <div class="toolbar"><div><h2 style="margin:0">검색 결과</h2><span class="muted" id="subtitle">조건을 선택하고 검색을 시작하세요.</span></div><div style="display:flex;gap:8px"><button class="secondary" id="csvBtn">CSV 저장</button><button class="download" id="xlsxBtn" disabled>엑셀 다운로드</button></div></div>
 <div class="stats"><div class="stat"><small>검색 건수</small><strong id="count">0</strong></div><div class="stat"><small>선택 지역 코드</small><strong id="areas">0</strong></div><div class="stat"><small>수집 상태</small><strong id="state">대기</strong></div></div>
-<div class="progress"><i id="bar"></i></div><div id="status" class="status">API 연결 설정 후 검색할 수 있습니다.</div>
+<div class="progress"><i id="bar"></i></div><div id="status" class="status" role="status" aria-live="polite">API 연결 설정 후 검색할 수 있습니다.</div>
 <div class="tablewrap"><table><thead><tr><th>번호</th><th>건물명</th><th>시·도/시군구/읍면동</th><th>도로명주소</th><th>지번주소</th><th>주용도</th><th>층별 용도</th><th>사용승인일</th><th>연면적(㎡)</th><th>건축면적(㎡)</th><th>지상/지하</th><th>구조</th><th>관리번호</th><th>주소 일치 사업장 수</th><th>공장·창고 사업장명 / 업종 / 생산·취급품목</th></tr></thead><tbody id="tbody"><tr><td colspan="15" class="muted">검색 결과가 여기에 표시됩니다.</td></tr></tbody></table></div>
+<details id="statusDetails" class="status-details"><summary>검색 현황 상세 보기</summary><ul id="statusDetailList"><li>검색을 시작하면 처리 내역과 안내가 여기에 표시됩니다.</li></ul></details>
 <p class="hint">엑셀은 ① 건축물통합정보(건물·사업자·공장·소유자 확인란 통합) ② 매매임대영업관리(방문·상담·매매/임대 의사) 2개 시트로 저장됩니다. 소유자 정보는 현재 자동 제공되지 않아 확인란으로 남겨둡니다. 사업자 미확인은 공실 확정이 아닙니다.</p>
 </section></main>
 <script>
@@ -104,7 +105,26 @@ $('sigungu').onchange=()=>{const g=$('sigungu').value;fillSelect($('dong'),uniqu
 $('dong').onchange=updateAreaCount;
 function selectedAreas(){let s=$('sido').value,g=$('sigungu').value,d=$('dong').value;return codeRows.filter(x=>(!s||x.parts[0]===s)&&(!g||x.parts.slice(0,2).join(' ')===g)&&(!d||x.parts.slice(0,3).join(' ')===d))}
 function updateAreaCount(){$('areas').textContent=selectedAreas().length.toLocaleString()}
-function setStatus(msg,type=''){const el=$('status');el.textContent=msg;el.className='status '+type}
+function setStatus(msg,type=''){
+ const el=$('status'), list=$('statusDetailList');
+ const full=String(msg??'').trim();
+ el.textContent=full || '검색 현황이 없습니다.';
+ el.title=full;
+ el.className='status '+type;
+ if(list){
+  const warningAt=full.indexOf(' 주의: ');
+  const main=warningAt>=0?full.slice(0,warningAt):full;
+  const warningText=warningAt>=0?full.slice(warningAt+5):'';
+  const items=[];
+  if(main)items.push(main);
+  if(warningText){
+   const warnings=warningText.split(' / ').map(x=>x.trim()).filter(Boolean);
+   items.push(...warnings.map(x=>'주의: '+x));
+  }
+  if(!items.length)items.push('검색 현황이 없습니다.');
+  list.innerHTML=items.map(x=>'<li>'+escapeHtml(x)+'</li>').join('');
+ }
+}
 function usageSelected(){return [...document.querySelectorAll('#usageChecks input:checked')].map(x=>x.value)}
 function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function render(){ $('count').textContent=results.length.toLocaleString();$('xlsxBtn').disabled=!results.length;$('csvBtn').disabled=!results.length;
