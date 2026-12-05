@@ -49,6 +49,8 @@ button{border:0;border-radius:9px;padding:11px 14px;cursor:pointer;font-weight:7
 <label><input type="checkbox" value="문화및집회시설"> 문화·집회시설</label><label><input type="checkbox" value="공동주택"> 공동주택</label>
 </div><p class="hint">아무것도 선택하지 않으면 모든 용도를 조회합니다.</p>
 <label><input id="includeFloors" type="checkbox" checked> 층별 용도까지 수집 (API 호출 증가)</label>
+<label><input id="includeBusinesses" type="checkbox" checked> 사업장 현황도 함께 조회 (현재 일반음식점 인허가정보)</label>
+<p class="hint">사업장 조회는 도로명주소가 일치하는 일반음식점 인허가 자료를 연결합니다. 한 번에 최대 40개 건축물까지 조회합니다.</p>
 </div>
 <div class="section">
 <label>조회 범위 제한 (법정동당 최대 페이지)</label><input id="maxPages" type="number" min="1" max="100" value="20">
@@ -60,7 +62,7 @@ button{border:0;border-radius:9px;padding:11px 14px;cursor:pointer;font-weight:7
 <div class="toolbar"><div><h2 style="margin:0">검색 결과</h2><span class="muted" id="subtitle">조건을 선택하고 검색을 시작하세요.</span></div><div style="display:flex;gap:8px"><button class="secondary" id="csvBtn">CSV 저장</button><button class="download" id="xlsxBtn" disabled>엑셀 다운로드</button></div></div>
 <div class="stats"><div class="stat"><small>검색 건수</small><strong id="count">0</strong></div><div class="stat"><small>선택 지역 코드</small><strong id="areas">0</strong></div><div class="stat"><small>수집 상태</small><strong id="state">대기</strong></div></div>
 <div class="progress"><i id="bar"></i></div><div id="status" class="status">API 연결 설정 후 검색할 수 있습니다.</div>
-<div class="tablewrap"><table><thead><tr><th>번호</th><th>건물명</th><th>시·도/시군구/읍면동</th><th>도로명주소</th><th>지번주소</th><th>주용도</th><th>층별 용도</th><th>사용승인일</th><th>연면적(㎡)</th><th>건축면적(㎡)</th><th>지상/지하</th><th>구조</th><th>관리번호</th></tr></thead><tbody id="tbody"><tr><td colspan="13" class="muted">검색 결과가 여기에 표시됩니다.</td></tr></tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>번호</th><th>건물명</th><th>시·도/시군구/읍면동</th><th>도로명주소</th><th>지번주소</th><th>주용도</th><th>층별 용도</th><th>사용승인일</th><th>연면적(㎡)</th><th>건축면적(㎡)</th><th>지상/지하</th><th>구조</th><th>관리번호</th><th>주소 일치 사업장 수</th><th>영업 중</th><th>사업장 목록</th></tr></thead><tbody id="tbody"><tr><td colspan="16" class="muted">검색 결과가 여기에 표시됩니다.</td></tr></tbody></table></div>
 <p class="hint">데이터 출처: 국토교통부 건축HUB 건축물대장정보 서비스. 건축물대장 최신 수집본 기준이며 실시간 현황이나 과거 말소건 전체를 의미하지 않습니다.</p>
 </section></main>
 <script>
@@ -92,7 +94,7 @@ function setStatus(msg,type=''){const el=$('status');el.textContent=msg;el.class
 function usageSelected(){return [...document.querySelectorAll('#usageChecks input:checked')].map(x=>x.value)}
 function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function render(){ $('count').textContent=results.length.toLocaleString();$('xlsxBtn').disabled=!results.length;$('csvBtn').disabled=!results.length;
- $('tbody').innerHTML=results.slice(0,5000).map((r,i)=>`<tr><td>${i+1}</td><td>${escapeHtml(r.buildingName)}</td><td>${escapeHtml(r.region)}</td><td>${escapeHtml(r.roadAddress)}</td><td>${escapeHtml(r.jibunAddress)}</td><td>${escapeHtml(r.mainUse)}</td><td>${escapeHtml(r.floorUses)}</td><td>${escapeHtml(r.approvalDate)}</td><td>${escapeHtml(r.totalArea)}</td><td>${escapeHtml(r.buildingArea)}</td><td>${escapeHtml(r.floors)}</td><td>${escapeHtml(r.structure)}</td><td>${escapeHtml(r.managementNo)}</td></tr>`).join('')||'<tr><td colspan="13">조건에 맞는 결과가 없습니다.</td></tr>';
+ $('tbody').innerHTML=results.slice(0,5000).map((r,i)=>`<tr><td>${i+1}</td><td>${escapeHtml(r.buildingName)}</td><td>${escapeHtml(r.region)}</td><td>${escapeHtml(r.roadAddress)}</td><td>${escapeHtml(r.jibunAddress)}</td><td>${escapeHtml(r.mainUse)}</td><td>${escapeHtml(r.floorUses)}</td><td>${escapeHtml(r.approvalDate)}</td><td>${escapeHtml(r.totalArea)}</td><td>${escapeHtml(r.buildingArea)}</td><td>${escapeHtml(r.floors)}</td><td>${escapeHtml(r.structure)}</td><td>${escapeHtml(r.managementNo)}</td><td>${(r.businesses||[]).length}</td><td>${(r.businesses||[]).filter(b=>/영업|정상/.test(b.status||'')).length}</td><td>${escapeHtml((r.businesses||[]).map(b=>`${b.name} (${b.status||'상태미상'})`).join(' / '))}</td></tr>`).join('')||'<tr><td colspan="16">조건에 맞는 결과가 없습니다.</td></tr>';
 }
 $('searchBtn').onclick=async()=>{
  const worker=WORKER_URL;
@@ -103,14 +105,29 @@ $('searchBtn').onclick=async()=>{
  try{
   const res=await fetch(worker.replace(/\/$/,'')+'/api/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const data=await res.json();if(!res.ok)throw new Error(data.error||`서버 오류 ${res.status}`);
-  results=data.results||[];render();$('bar').style.width='100%';$('state').textContent='완료';
-  const warn=(data.warnings||[]).length?` 주의: ${(data.warnings||[]).join(' / ')}`:'';
-  setStatus(`${data.processedAreas||0}개 지역 코드 처리 · ${results.length.toLocaleString()}건 수집 완료.${warn}`,data.warnings?.length?'':'ok');
+  results=data.results||[];
+  let businessWarnings=[];
+  if ($('includeBusinesses').checked && results.length) {
+   const businessTargets=results.slice(0,40);
+   if (results.length>40) businessWarnings.push(`사업장 조회는 처음 40개 건축물만 조회했습니다. 전체 ${results.length}개 중 나머지는 사업장 정보가 없습니다.`);
+   setStatus(`건축물 ${results.length}건 수집 완료. 최대 ${businessTargets.length}개 건축물의 주소별 사업장 현황을 추가 조회합니다...`);
+   try {
+     const br=await fetch(worker.replace(/\/$/,'')+'/api/businesses',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({buildings:businessTargets.map(r=>({buildingName:r.buildingName,managementNo:r.managementNo,roadAddress:r.roadAddress}))})});
+     const bd=await br.json(); if(!br.ok) throw new Error(bd.error||`사업장 조회 서버 오류 ${br.status}`);
+     const byNo=new Map((bd.results||[]).map(x=>[x.managementNo,x.businesses||[]]));
+     results.forEach(r=>{r.businesses=byNo.get(r.managementNo)||[]});
+     businessWarnings.push(...(bd.warnings||[]));
+    } catch(e) {businessWarnings.push(e.message);}
+  }
+  render();$('bar').style.width='100%';$('state').textContent='완료';
+  const allWarnings=[...(data.warnings||[]),...businessWarnings];
+  const warn=allWarnings.length?` 주의: ${allWarnings.join(' / ')}`:'';
+  setStatus(`${data.processedAreas||0}개 지역 코드 처리 · ${results.length.toLocaleString()}건 수집 완료. 사업장 정보는 일반음식점 공개 인허가자료 기준입니다.${warn}`,allWarnings.length?'':'ok');
  }catch(e){$('state').textContent='오류';setStatus(e.message,'error')}finally{$('searchBtn').disabled=false}
 };
-const headers=['번호','건물명','지역','도로명주소','지번주소','주용도','층별 용도','사용승인일','연면적(㎡)','건축면적(㎡)','지상/지하층수','건축구조','건축물대장 관리번호'];
-function exportRows(){return results.map((r,i)=>[i+1,r.buildingName,r.region,r.roadAddress,r.jibunAddress,r.mainUse,r.floorUses,r.approvalDate,r.totalArea,r.buildingArea,r.floors,r.structure,r.managementNo])}
-$('xlsxBtn').onclick=()=>{const wb=XLSX.utils.book_new();const ws=XLSX.utils.aoa_to_sheet([headers,...exportRows()]);ws['!cols']=headers.map((h,i)=>({wch:[7,24,25,36,32,22,32,13,14,14,14,18,28][i]}));XLSX.utils.book_append_sheet(wb,ws,'건축물 전체목록');const meta=XLSX.utils.aoa_to_sheet([['검색 조건','값'],['시·도',$('sido').value||'전국'],['시·군·구',$('sigungu').value||'전체'],['읍·면·동',$('dong').value||'전체'],['준공 시작일',$('from').value],['준공 종료일',$('to').value],['용도',usageSelected().join(', ')||'전체'],['데이터 출처','국토교통부 건축HUB 건축물대장정보 서비스']]);XLSX.utils.book_append_sheet(wb,meta,'검색조건');XLSX.writeFile(wb,`준공건축물_${new Date().toISOString().slice(0,10)}.xlsx`)};
+const headers=['번호','건물명','지역','도로명주소','지번주소','주용도','층별 용도','사용승인일','연면적(㎡)','건축면적(㎡)','지상/지하층수','건축구조','건축물대장 관리번호','주소 일치 사업장 수','영업 중 사업장 수','사업장 목록'];
+function exportRows(){return results.map((r,i)=>[i+1,r.buildingName,r.region,r.roadAddress,r.jibunAddress,r.mainUse,r.floorUses,r.approvalDate,r.totalArea,r.buildingArea,r.floors,r.structure,r.managementNo,(r.businesses||[]).length,(r.businesses||[]).filter(b=>/영업|정상/.test(b.status||'')).length,(r.businesses||[]).map(b=>`${b.name} (${b.category}; ${b.status})`).join(' / ')])}
+$('xlsxBtn').onclick=()=>{const wb=XLSX.utils.book_new();const ws=XLSX.utils.aoa_to_sheet([headers,...exportRows()]);ws['!cols']=headers.map((h,i)=>({wch:[7,24,25,36,32,22,32,13,14,14,14,18,28,13,18,50][i]||18}));XLSX.utils.book_append_sheet(wb,ws,'건축물 전체목록');const businessHeaders=['건물명','건축물 관리번호','사업장명','업종','영업상태','인허가일','폐업일','도로명주소','지번주소','전화번호','데이터 갱신시점','자료출처'];const businessRows=results.flatMap(r=>(r.businesses||[]).map(b=>[r.buildingName,r.managementNo,b.name,b.category,b.status,b.permitDate,b.closeDate,b.roadAddress,b.jibunAddress,b.phone,b.dataUpdated,b.source]));const bws=XLSX.utils.aoa_to_sheet([businessHeaders,...businessRows]);bws['!cols']=[24,28,26,20,16,13,13,38,38,18,20,36].map(wch=>({wch}));XLSX.utils.book_append_sheet(wb,bws,'주소 일치 사업장 상세');const meta=XLSX.utils.aoa_to_sheet([['검색 조건','값'],['시·도',$('sido').value||'전국'],['시·군·구',$('sigungu').value||'전체'],['읍·면·동',$('dong').value||'전체'],['준공 시작일',$('from').value],['준공 종료일',$('to').value],['용도',usageSelected().join(', ')||'전체'],['데이터 출처','국토교통부 건축HUB 건축물대장정보 서비스 / 행정안전부 식품 일반음식점 인허가정보'],['사업장 조회 범위','도로명주소 일치 일반음식점 공개 인허가자료; 전체 업종·사업자등록번호를 의미하지 않음']]);XLSX.utils.book_append_sheet(wb,meta,'검색조건');XLSX.writeFile(wb,`준공건축물_${new Date().toISOString().slice(0,10)}.xlsx`)};
 $('csvBtn').onclick=()=>{const csv=[headers,...exportRows()].map(row=>row.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'}));a.download='준공건축물.csv';a.click();URL.revokeObjectURL(a.href)};
 loadRegions();
 </script></body></html>
